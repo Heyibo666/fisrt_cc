@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DeskNote</title>
+<style>
+  :root {
+    --bg: #e2e2e2;
+    --surface: #eaeaea;
+    --text: #242424;
+    --text-secondary: #6e6e6e;
+    --text-tertiary: #959595;
+    --border: #cccccc;
+    --accent: #4a4a4a;
+    --done: #aaaaaa;
+    --mode-focus: #6b7b8d;
+    --mode-short: #7d8b7d;
+    --mode-long: #8b7d6b;
+  }
+  .dark {
+    --bg: #1c1c1c;
+    --surface: #282828;
+    --text: #cccccc;
+    --text-secondary: #7e7e7e;
+    --text-tertiary: #555555;
+    --border: #363636;
+    --accent: #aaaaaa;
+    --done: #555555;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    height: 100vh;
+    background: var(--bg);
+    font-family: "Georgia", "Noto Serif SC", serif;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  .app {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+  }
+
+  /* Drag handle */
+  .drag-handle {
+    height: 12px;
+    -webkit-app-region: drag;
+    cursor: grab;
+    flex-shrink: 0;
+  }
+
+  /* Scrollable content */
+  .content-wrap {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px 8px;
+  }
+  .content-wrap::-webkit-scrollbar { width: 3px; }
+  .content-wrap::-webkit-scrollbar-thumb { background: var(--border); }
+  .content-wrap::-webkit-scrollbar-track { background: transparent; }
+
+  /* Editor textarea */
+  .editor {
+    display: none;
+    width: 100%;
+    min-height: 100%;
+    border: none;
+    outline: none;
+    resize: none;
+    background: transparent;
+    font-family: "Georgia", "Noto Serif SC", serif;
+    font-size: 15px;
+    line-height: 2;
+    color: var(--text);
+    caret-color: var(--text);
+    tab-size: 2;
+  }
+  .editor::placeholder {
+    color: var(--text-tertiary);
+    font-style: italic;
+  }
+
+  /* Rendered view */
+  .view {
+    font-size: 15px;
+    line-height: 2;
+    cursor: text;
+    min-height: 100%;
+  }
+  .view h1, .view h2, .view h3 {
+    font-size: 17px;
+    font-weight: bold;
+    margin: 10px 0 2px;
+    line-height: 1.6;
+  }
+  .view hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 10px 0;
+  }
+  .view .todo-line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .view .todo-box {
+    flex-shrink: 0;
+    width: 15px;
+    height: 15px;
+    border: 1.5px solid var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    color: transparent;
+    cursor: pointer;
+    margin-top: 6px;
+    line-height: 1;
+  }
+  .view .todo-box.done {
+    color: var(--done);
+    border-color: var(--done);
+  }
+  .view .todo-text.done {
+    color: var(--done);
+    text-decoration: line-through;
+  }
+  .view .inline-code {
+    font-family: "SF Mono", "Cascadia Code", monospace;
+    font-size: 13px;
+    background: var(--bg);
+    padding: 1px 4px;
+  }
+  .view .empty-hint {
+    color: var(--text-tertiary);
+    font-style: italic;
+  }
+
+  /* Pomodoro strip at bottom */
+  .pomo-strip {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    padding: 10px 24px 14px;
+    border-top: 1px solid var(--border);
+  }
+  .pomo-time {
+    font-size: 26px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 1px;
+    cursor: pointer;
+    min-width: 70px;
+    text-align: center;
+  }
+  .pomo-info {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .pomo-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+  .pomo-btn:hover { color: var(--text); border-color: var(--text-secondary); }
+  .pomo-count {
+    font-size: 12px;
+    color: var(--text-tertiary);
+  }
+
+  /* Theme toggle */
+  .theme-toggle {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    background: transparent;
+    border: none;
+    color: var(--text-tertiary);
+    font-size: 14px;
+    cursor: pointer;
+    padding: 2px 6px;
+    font-family: inherit;
+  }
+  .theme-toggle:hover { color: var(--text-secondary); }
+
+  /* Mode indicators in pomo strip */
+  .pomo-mode-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 0;
+    background: var(--text-tertiary);
+    display: inline-block;
+    cursor: pointer;
+  }
+  .pomo-mode-dot.active[data-mode="focus"] { background: var(--mode-focus); }
+  .pomo-mode-dot.active[data-mode="short"] { background: var(--mode-short); }
+  .pomo-mode-dot.active[data-mode="long"] { background: var(--mode-long); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="drag-handle"></div>
+
+  <div class="content-wrap">
+    <textarea class="editor" id="editor" spellcheck="false"
+      placeholder="## 每日打卡&#10;&#10;- [ ] 喝8杯水&#10;- [ ] 运动30分钟&#10;- [ ] 读书20页&#10;&#10;---&#10;&#10;# 今日待办&#10;&#10;- [ ] 输入待办事项&#10;&#10;---&#10;&#10;### 备注&#10;这里写备注"></textarea>
+    <div class="view" id="view"></div>
+  </div>
+
+  <div class="pomo-strip">
+    <span class="pomo-count" id="dailyProgress">每日 0/0</span>
+    <button class="pomo-btn" id="btnPomo" title="开始 / 暂停 (Space)">开始</button>
+    <span class="pomo-time" id="pomoTime">25:00</span>
+    <span class="pomo-info" id="pomoInfo">专注</span>
+    <span class="pomo-count" id="pomoCount">0</span>
+    <button class="pomo-btn" id="btnReset" title="重置 (R)">重置</button>
+    <button class="theme-toggle" id="btnTheme" title="切换主题">◑</button>
+  </div>
+</div>
+
+<script>
+// ── State ──
+const STORAGE_KEY = 'desknote';
+const BASE_TITLE = 'DeskNote';
+
+let noteText = '';
+let isEditing = false;
+
+// Pomodoro state
+const MODES = { focus: 25, short: 5, long: 15 };
+const MODE_NAMES = { focus: '专注', short: '短休息', long: '长休息' };
+const MODE_ACCENTS = { focus: '#6b7b8d', short: '#7d8b7d', long: '#8b7d6b' };
+
+let pomoMode = 'focus';
+let pomoTotal = MODES[pomoMode] * 60;
+let pomoRemaining = pomoTotal;
+let pomoEndAt = null;
+let pomoTimer = null;
+let pomoRunning = false;
+let pomoCount = 0;         // lifetime count
+let pomoToday = 0;         // today's count
+const todayStr = () => new Date().toDateString();
+
+// ── DOM ──
+const editor = document.getElementById('editor');
+const view = document.getElementById('view');
+const btnPomo = document.getElementById('btnPomo');
+const btnReset = document.getElementById('btnReset');
+const btnTheme = document.getElementById('btnTheme');
+const pomoTimeEl = document.getElementById('pomoTime');
+const pomoInfoEl = document.getElementById('pomoInfo');
+const pomoCountEl = document.getElementById('pomoCount');
+const dailyProgressEl = document.getElementById('dailyProgress');
+
+// ── Daily section ──
+function getDailyProgress() {
+  const lines = noteText.split('\n');
+  let inSection = false;
+  let total = 0, done = 0;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t === '## 每日打卡') { inSection = true; continue; }
+    if (inSection && /^#{1,3} /.test(t) && !t.startsWith('### ')) { break; }
+    if (inSection && /^- \[[ x]\]/i.test(t)) {
+      total++;
+      if (/^- \[x\]/i.test(t)) done++;
+    }
+  }
+  return { total, done };
+}
+
+function resetDailySection() {
+  const lines = noteText.split('\n');
+  let inSection = false;
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === '## 每日打卡') { inSection = true; continue; }
+    if (inSection && /^#{1,3} /.test(t) && !t.startsWith('### ')) { break; }
+    if (inSection && /^- \[x\]/i.test(t)) {
+      lines[i] = lines[i].replace(/^- \[x\]/i, '- [ ]');
+      changed = true;
+    }
+  }
+  if (changed) noteText = lines.join('\n');
+  return changed;
+}
+
+function updateDailyDisplay() {
+  const p = getDailyProgress();
+  if (p.total > 0) {
+    dailyProgressEl.textContent = '每日 ' + p.done + '/' + p.total;
+    dailyProgressEl.style.display = '';
+  } else {
+    dailyProgressEl.style.display = 'none';
+  }
+}
+
+// ── Persistence ──
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const s = JSON.parse(raw);
+
+    if (typeof s.noteText === 'string') noteText = s.noteText;
+    else noteText = '';
+
+    let needsSave = false;
+
+    // Migrate old content: prepend daily section if missing
+    if (noteText && !noteText.includes('## 每日打卡')) {
+      noteText = '## 每日打卡\n\n- [ ] 喝8杯水\n- [ ] 运动30分钟\n- [ ] 读书20页\n\n---\n\n' + noteText;
+      needsSave = true;
+    }
+
+    if (s.pomoTodayDate === todayStr()) pomoToday = s.pomoToday || 0;
+    else pomoToday = 0;
+
+    if (typeof s.pomoCount === 'number') pomoCount = s.pomoCount;
+    if (typeof s.pomoMode === 'string' && MODES.hasOwnProperty(s.pomoMode)) {
+      pomoMode = s.pomoMode;
+      pomoTotal = MODES[pomoMode] * 60;
+      pomoRemaining = pomoTotal;
+    }
+    if (s.theme === 'dark') document.body.classList.add('dark');
+
+    // Daily reset: if stored date differs from today, reset checkboxes
+    if (s.lastDailyReset !== todayStr() && noteText) {
+      resetDailySection();
+      needsSave = true;
+    }
+    if (needsSave) saveState();
+  } catch (_) {}
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      noteText,
+      pomoToday, pomoTodayDate: todayStr(), pomoCount, pomoMode,
+      theme: document.body.classList.contains('dark') ? 'dark' : 'light',
+      lastDailyReset: todayStr()
+    }));
+  } catch (_) {}
+}
+
+// ── Markdown rendering ──
+function esc(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function processInline(s) {
+  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
+  s = s.replace(/`(.+?)`/g, '<span class="inline-code">$1</span>');
+  return s;
+}
+
+function renderMarkdown(text) {
+  if (!text || !text.trim()) {
+    return '<span class="empty-hint">双击编辑</span>';
+  }
+  const lines = text.split('\n');
+  let html = '';
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+
+    // Empty line
+    if (!trimmed) { html += '<br>'; continue; }
+
+    // Headings
+    let m;
+    if ((m = trimmed.match(/^### (.+)/))) {
+      html += '<h3>' + processInline(esc(m[1])) + '</h3>';
+      continue;
+    }
+    if ((m = trimmed.match(/^## (.+)/))) {
+      html += '<h2>' + processInline(esc(m[1])) + '</h2>';
+      continue;
+    }
+    if ((m = trimmed.match(/^# (.+)/))) {
+      html += '<h1>' + processInline(esc(m[1])) + '</h1>';
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^\-{3,}\s*$/.test(trimmed)) { html += '<hr>'; continue; }
+
+    // Todo items
+    if ((m = trimmed.match(/^\- \[ \] (.+)/))) {
+      html += '<div class="todo-line" data-line="' + i + '">' +
+        '<span class="todo-box" data-line="' + i + '">✓</span>' +
+        '<span class="todo-text">' + processInline(esc(m[1])) + '</span>' +
+        '</div>';
+      continue;
+    }
+    if ((m = trimmed.match(/^\- \[x\] (.+)/i))) {
+      html += '<div class="todo-line" data-line="' + i + '">' +
+        '<span class="todo-box done" data-line="' + i + '">✓</span>' +
+        '<span class="todo-text done">' + processInline(esc(m[1])) + '</span>' +
+        '</div>';
+      continue;
+    }
+
+    // Regular text
+    html += processInline(esc(trimmed)) + '<br>';
+  }
+
+  return html;
+}
+
+// ── View / Edit ──
+function showView() {
+  isEditing = false;
+  view.innerHTML = renderMarkdown(noteText);
+  view.style.display = 'block';
+  editor.style.display = 'none';
+  document.title = BASE_TITLE;
+  updateDailyDisplay();
+}
+
+function showEditor() {
+  isEditing = true;
+  editor.value = noteText;
+  editor.style.display = 'block';
+  view.style.display = 'none';
+  editor.focus();
+  // Move cursor to end
+  const len = editor.value.length;
+  editor.setSelectionRange(len, len);
+}
+
+function enterEdit() {
+  if (isEditing) return;
+  showEditor();
+}
+
+function exitEdit() {
+  if (!isEditing) return;
+  noteText = editor.value;
+  saveState();
+  showView();
+}
+
+// ── Checkbox toggle ──
+view.addEventListener('click', function(e) {
+  const box = e.target.closest('.todo-box');
+  if (box) {
+    const lineNum = parseInt(box.dataset.line);
+    const lines = noteText.split('\n');
+    const isDone = lines[lineNum].match(/^- \[x\]/i);
+    if (isDone) {
+      lines[lineNum] = lines[lineNum].replace(/^- \[x\]/i, '- [ ]');
+    } else {
+      lines[lineNum] = lines[lineNum].replace(/^- \[ \]/, '- [x]');
+    }
+    noteText = lines.join('\n');
+    saveState();
+    showView();
+    return;
+  }
+  // Click on non-checkbox area → enter edit mode
+  if (!isEditing) enterEdit();
+});
+
+// ── Editor events ──
+editor.addEventListener('blur', function() {
+  exitEdit();
+});
+
+editor.addEventListener('keydown', function(e) {
+  // Escape to exit editing
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    exitEdit();
+  }
+  // Tab to insert spaces
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const start = editor.selectionStart;
+    const end = editor.selectionEnd;
+    editor.value = editor.value.substring(0, start) + '  ' + editor.value.substring(end);
+    editor.selectionStart = editor.selectionEnd = start + 2;
+  }
+  // Auto-continue checkbox on Enter
+  if (e.key === 'Enter') {
+    const cursorPos = editor.selectionStart;
+    const textBeforeCursor = editor.value.substring(0, cursorPos);
+    const lastLine = textBeforeCursor.split('\n').pop();
+    const m = lastLine.match(/^(\s*)- \[[ x]\] (.+)/);
+    if (m && m[2].trim()) {
+      // Only auto-continue if the current line has content
+      // Let the default Enter happen, then insert on next tick
+      setTimeout(function() {
+        const pos = editor.selectionStart;
+        const before = editor.value.substring(0, pos);
+        const after = editor.value.substring(pos);
+        const prevLineMatch = before.split('\n').slice(-2, -1)[0];
+        if (prevLineMatch && prevLineMatch.match(/^- \[[ x]\] .+/)) {
+          editor.value = before + '- [ ] ' + after;
+          editor.selectionStart = editor.selectionEnd = pos + 6;
+        }
+      }, 0);
+    }
+  }
+});
+
+// Auto-save while editing
+let saveTimeout = null;
+editor.addEventListener('input', function() {
+  clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(function() {
+    noteText = editor.value;
+    saveState();
+  }, 600);
+});
+
+// Double-click on view to edit
+view.addEventListener('dblclick', function(e) {
+  if (e.target.closest('.todo-box')) return; // checkbox click, don't edit
+  enterEdit();
+});
+
+// ── Pomodoro ──
+function fmtPomo(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+function updatePomoDisplay() {
+  pomoTimeEl.textContent = fmtPomo(pomoRemaining);
+  pomoInfoEl.textContent = MODE_NAMES[pomoMode];
+  pomoCountEl.textContent = pomoToday;
+  updateDailyDisplay();
+
+  // Subtle color hint on the time
+  pomoTimeEl.style.color = pomoRunning ? MODE_ACCENTS[pomoMode] : '';
+
+  // Update title with timer when running
+  if (pomoRunning) {
+    document.title = fmtPomo(pomoRemaining) + ' ' + MODE_NAMES[pomoMode] + ' - DeskNote';
+  }
+}
+
+function startPomo() {
+  pomoEndAt = Date.now() + pomoRemaining * 1000;
+  pomoTimer = setInterval(tickPomo, 200);
+  pomoRunning = true;
+  btnPomo.textContent = '暂停';
+  updatePomoDisplay();
+  saveState();
+}
+
+function pausePomo() {
+  clearInterval(pomoTimer);
+  pomoTimer = null;
+  pomoRemaining = Math.max(0, Math.round((pomoEndAt - Date.now()) / 1000));
+  pomoEndAt = null;
+  pomoRunning = false;
+  btnPomo.textContent = '开始';
+  pomoTimeEl.style.color = '';
+  document.title = BASE_TITLE;
+  updatePomoDisplay();
+}
+
+function togglePomo() {
+  if (pomoRunning) pausePomo();
+  else startPomo();
+}
+
+function resetPomo() {
+  if (pomoRunning) pausePomo();
+  pomoRemaining = pomoTotal;
+  pomoTimeEl.style.color = '';
+  updatePomoDisplay();
+}
+
+function tickPomo() {
+  if (!pomoEndAt) return;
+  const left = Math.max(0, Math.round((pomoEndAt - Date.now()) / 1000));
+  if (left !== pomoRemaining) {
+    pomoRemaining = left;
+    updatePomoDisplay();
+  }
+  if (pomoRemaining <= 0) finishPomo();
+}
+
+function finishPomo() {
+  pausePomo();
+  document.title = BASE_TITLE;
+
+  if (pomoMode === 'focus') {
+    pomoCount++;
+    pomoToday++;
+    saveState();
+
+    if (pomoCount % 4 === 0) {
+      setPomoMode('long');
+    } else {
+      setPomoMode('short');
+    }
+    startPomo();
+  } else {
+    setPomoMode('focus');
+    startPomo();
+  }
+}
+
+function setPomoMode(m) {
+  pomoMode = m;
+  pomoTotal = MODES[m] * 60;
+  pomoRemaining = pomoTotal;
+  pomoEndAt = null;
+  pomoTimeEl.style.color = '';
+  updatePomoDisplay();
+  saveState();
+}
+
+// ── Buttons ──
+btnPomo.addEventListener('click', togglePomo);
+btnReset.addEventListener('click', resetPomo);
+pomoTimeEl.addEventListener('click', togglePomo);
+btnTheme.addEventListener('click', function() {
+  document.body.classList.toggle('dark');
+  saveState();
+});
+
+// ── Keyboard shortcuts ──
+document.addEventListener('keydown', function(e) {
+  if (isEditing) return; // Don't intercept when editing
+  if (e.code === 'Space') { e.preventDefault(); togglePomo(); }
+  if (e.code === 'KeyR') { e.preventDefault(); resetPomo(); }
+});
+
+// ── Init ──
+loadState();
+if (!noteText) {
+  noteText = '## 每日打卡\n\n- [ ] 喝8杯水\n- [ ] 运动30分钟\n- [ ] 读书20页\n\n---\n\n# 今日待办\n\n- [ ] 输入待办事项\n\n---\n\n### 备注\n这里写备注';
+}
+showView();
+updatePomoDisplay();
+</script>
+</body>
+</html>

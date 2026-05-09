@@ -1,0 +1,12 @@
+{
+  "name": "desknote",
+  "version": "1.0.0",
+  "description": "E-Ink desk note with Pomodoro timer",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^42.0.1"
+  }
+}
