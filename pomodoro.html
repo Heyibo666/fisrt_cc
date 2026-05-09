@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄钟</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    display: flex; justify-content: center; align-items: center;
+    min-height: 100vh; background: #0f0f0f; color: #eee;
+    user-select: none;
+  }
+  .container {
+    text-align: center; padding: 40px 30px;
+    background: #1a1a1a; border-radius: 24px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.5); width: 360px;
+  }
+  h1 { font-size: 1.4rem; font-weight: 500; color: #999; margin-bottom: 8px; }
+  .tabs {
+    display: flex; gap: 6px; margin-bottom: 30px;
+    background: #111; border-radius: 12px; padding: 4px;
+  }
+  .tab {
+    flex: 1; padding: 8px 0; border-radius: 10px;
+    border: none; background: transparent; color: #888;
+    font-size: 0.8rem; cursor: pointer; transition: .2s;
+  }
+  .tab.active { background: #e63946; color: #fff; }
+  .timer-ring {
+    position: relative; width: 240px; height: 240px; margin: 0 auto 30px;
+  }
+  svg { transform: rotate(-90deg); }
+  .ring-bg { fill: none; stroke: #222; stroke-width: 8; }
+  .ring-fg {
+    fill: none; stroke: #e63946; stroke-width: 8;
+    stroke-linecap: round; stroke-dasharray: 691.15;
+    stroke-dashoffset: 0; transition: stroke-dashoffset .3s linear;
+  }
+  .time-display {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 3.2rem; font-weight: 600; letter-spacing: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .controls { display: flex; gap: 12px; justify-content: center; margin-bottom: 20px; }
+  button {
+    border: none; border-radius: 12px; padding: 12px 28px;
+    font-size: 1rem; cursor: pointer; transition: .15s; color: #fff;
+  }
+  .btn-start  { background: #e63946; }
+  .btn-start:hover { background: #d62839; }
+  .btn-reset  { background: #333; }
+  .btn-reset:hover { background: #444; }
+  button:active { transform: scale(.96); }
+  .session-count { font-size: 0.85rem; color: #666; }
+  .session-count span { color: #e63946; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>番茄钟</h1>
+  <div class="tabs">
+    <button class="tab active" data-mode="focus" data-min="25">专注</button>
+    <button class="tab" data-mode="short" data-min="5">短休息</button>
+    <button class="tab" data-mode="long" data-min="15">长休息</button>
+  </div>
+  <div class="timer-ring">
+    <svg width="240" height="240" viewBox="0 0 240 240">
+      <circle class="ring-bg" cx="120" cy="120" r="110"/>
+      <circle class="ring-fg" id="ring" cx="120" cy="120" r="110"/>
+    </svg>
+    <div class="time-display" id="time">25:00</div>
+  </div>
+  <div class="controls">
+    <button class="btn-start" id="btnStart">开始</button>
+    <button class="btn-reset" id="btnReset">重置</button>
+  </div>
+  <div class="session-count">已完成 <span id="count">0</span> 个番茄</div>
+</div>
+
+<audio id="alarm" preload="auto"></audio>
+
+<script>
+  const CIRCUMFERENCE = 2 * Math.PI * 110; // ~691.15
+
+  const timeEl = document.getElementById('time');
+  const ringEl = document.getElementById('ring');
+  const btnStart = document.getElementById('btnStart');
+  const btnReset = document.getElementById('btnReset');
+  const countEl = document.getElementById('count');
+  const alarm = document.getElementById('alarm');
+  const tabs = document.querySelectorAll('.tab');
+
+  let mode = 'focus';
+  let totalSeconds = 25 * 60;
+  let remaining = totalSeconds;
+  let timer = null;
+  let running = false;
+
+  // Generate a simple beep sound using AudioContext
+  function playAlarm() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.15, 0.3].forEach((delay, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.value = i === 2 ? 880 : 660;
+      osc.type = 'sine';
+      gain.gain.setValueAtTime(0.3, ctx.currentTime + delay);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + delay + 0.3);
+      osc.start(ctx.currentTime + delay);
+      osc.stop(ctx.currentTime + delay + 0.3);
+    });
+  }
+
+  function fmt(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function updateDisplay() {
+    timeEl.textContent = fmt(remaining);
+    const offset = CIRCUMFERENCE * (1 - remaining / totalSeconds);
+    ringEl.style.strokeDashoffset = offset;
+  }
+
+  function setMode(m) {
+    if (running) return;
+    mode = m;
+    const mins = { focus: 25, short: 5, long: 15 }[m];
+    totalSeconds = mins * 60;
+    remaining = totalSeconds;
+    ringEl.style.stroke = m === 'focus' ? '#e63946' : m === 'short' ? '#43aa8b' : '#f4a261';
+    document.querySelector('.btn-start').style.background = ringEl.style.stroke;
+    tabs.forEach(t => t.classList.toggle('active', t.dataset.mode === m));
+    updateDisplay();
+  }
+
+  function tick() {
+    remaining--;
+    updateDisplay();
+    if (remaining <= 0) {
+      stop();
+      playAlarm();
+      if (mode === 'focus') {
+        countEl.textContent = parseInt(countEl.textContent) + 1;
+      }
+    }
+  }
+
+  function start() {
+    timer = setInterval(tick, 1000);
+    btnStart.textContent = '暂停';
+    running = true;
+  }
+
+  function stop() {
+    clearInterval(timer);
+    timer = null;  // CRITICAL FIX: always null after clear
+    btnStart.textContent = '开始';
+    running = false;
+  }
+
+  function toggle() {
+    if (running) stop(); else start();
+  }
+
+  function reset() {
+    remaining = totalSeconds;
+    updateDisplay();
+    if (running) stop();
+  }
+
+  btnStart.addEventListener('click', toggle);
+  btnReset.addEventListener('click', reset);
+
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => setMode(tab.dataset.mode));
+  });
+
+  ringEl.style.strokeDasharray = CIRCUMFERENCE;
+  updateDisplay();
+</script>
+</body>
+</html>
