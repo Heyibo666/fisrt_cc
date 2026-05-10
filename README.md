@@ -22,6 +22,38 @@ npm install        # 安装 Electron
 
 右键 `setup_startup.ps1` → 使用 PowerShell 运行。
 
+---
+
+## 从零开始的下载教程（给朋友）
+
+### 第一步：安装 Node.js
+
+1. 打开 https://nodejs.org
+2. 下载左边的 **LTS** 版本
+3. 双击安装，一路点 Next，全部默认
+4. 验证：按 `Win + R`，输入 `cmd` 回车，输入 `node --version`，看到版本号就行
+
+### 第二步：下载 DeskNote
+
+1. 在仓库页面点绿色的 **Code** → **Download ZIP**
+2. 把 zip 解压到你喜欢的文件夹（比如桌面 `DeskNote`）
+
+### 第三步：安装
+
+1. 进入解压出来的文件夹
+2. 双击 **`install.bat`**
+3. 看到"完成！"就是装好了
+
+### 第四步：启动
+
+双击 **`launch_desknote.vbs`**，便签出现在桌面上。
+
+> 关掉窗口不会退出程序——它会缩到右下角系统托盘。右键托盘图标 → 退出 才是真正关闭。
+
+### 第五步（可选）：开机自启
+
+右键 `setup_startup.ps1` → 使用 PowerShell 运行，搞定。
+
 ## 操作
 
 | 操作 | 方式 |
@@ -58,4 +90,4 @@ npm install        # 安装 Electron
 
 - `desknote.html` — 便签界面
 - `main.js` — Electron 托盘 + 无边框窗口
-- `desknote.html` 内建番茄钟功能
+- `pomodoro.html` — 独立番茄钟（浏览器打开）
