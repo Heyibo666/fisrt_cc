@@ -58,4 +58,4 @@ npm install        # 安装 Electron
 
 - `desknote.html` — 便签界面
 - `main.js` — Electron 托盘 + 无边框窗口
-- `pomodoro.html` — 独立番茄钟（浏览器打开）
+- `desknote.html` 内建番茄钟功能

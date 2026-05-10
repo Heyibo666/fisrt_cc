@@ -48,7 +48,6 @@
     padding: 0;
   }
 
-  /* Drag handle */
   .drag-handle {
     height: 12px;
     -webkit-app-region: drag;
@@ -56,7 +55,6 @@
     flex-shrink: 0;
   }
 
-  /* Scrollable content */
   .content-wrap {
     flex: 1;
     overflow-y: auto;
@@ -66,7 +64,6 @@
   .content-wrap::-webkit-scrollbar-thumb { background: var(--border); }
   .content-wrap::-webkit-scrollbar-track { background: transparent; }
 
-  /* Editor textarea */
   .editor {
     display: none;
     width: 100%;
@@ -87,7 +84,6 @@
     font-style: italic;
   }
 
-  /* Rendered view */
   .view {
     font-size: 15px;
     line-height: 2;
@@ -132,6 +128,15 @@
     color: var(--done);
     text-decoration: line-through;
   }
+  .view .todo-ts {
+    font-size: 11px;
+    color: var(--text-tertiary);
+    margin-left: 2px;
+  }
+  .view .done-section-heading {
+    color: var(--text-tertiary);
+    font-size: 14px;
+  }
   .view .inline-code {
     font-family: "SF Mono", "Cascadia Code", monospace;
     font-size: 13px;
@@ -143,13 +148,13 @@
     font-style: italic;
   }
 
-  /* Pomodoro strip at bottom */
+  /* Bottom toolbar */
   .pomo-strip {
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 20px;
+    gap: 14px;
     padding: 10px 24px 14px;
     border-top: 1px solid var(--border);
   }
@@ -180,11 +185,8 @@
     color: var(--text-tertiary);
   }
 
-  /* Theme toggle */
-  .theme-toggle {
+  .theme-toggle, .export-btn {
     position: fixed;
-    top: 12px;
-    right: 12px;
     background: transparent;
     border: none;
     color: var(--text-tertiary);
@@ -193,20 +195,9 @@
     padding: 2px 6px;
     font-family: inherit;
   }
-  .theme-toggle:hover { color: var(--text-secondary); }
-
-  /* Mode indicators in pomo strip */
-  .pomo-mode-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 0;
-    background: var(--text-tertiary);
-    display: inline-block;
-    cursor: pointer;
-  }
-  .pomo-mode-dot.active[data-mode="focus"] { background: var(--mode-focus); }
-  .pomo-mode-dot.active[data-mode="short"] { background: var(--mode-short); }
-  .pomo-mode-dot.active[data-mode="long"] { background: var(--mode-long); }
+  .theme-toggle { top: 12px; right: 12px; }
+  .theme-toggle:hover, .export-btn:hover { color: var(--text-secondary); }
+  .export-btn { top: 12px; right: 52px; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -228,9 +219,66 @@
     <button class="pomo-btn" id="btnReset" title="重置 (R)">重置</button>
     <button class="theme-toggle" id="btnTheme" title="切换主题">◑</button>
   </div>
+  <button class="export-btn" id="btnExport" title="导出已完成为MD">导出</button>
 </div>
 
 <script>
+// ── Helpers ──
+function tsNow() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+         'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function tsDate() { return tsNow().split('T')[0]; }
+
+function fmtTS(ts) {
+  const m = ts.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!m) return '';
+  return m[4] + ':' + m[5];
+}
+
+function parseComment(line) {
+  const m = line.match(/<!--(.*?)-->/);
+  if (!m) return {};
+  const parts = m[1].split(/\s+/);
+  const info = {};
+  for (const p of parts) {
+    const [k, v] = p.split(':', 2);
+    if (k && v !== undefined) info[k] = v;
+  }
+  return info;
+}
+
+function makeComment(info) {
+  const parts = [];
+  for (const [k, v] of Object.entries(info)) {
+    if (v) parts.push(k + ':' + v);
+  }
+  if (parts.length === 0) return '';
+  return ' <!--' + parts.join(' ') + '-->';
+}
+
+function sectionName(lineNum) {
+  const lines = noteText.split('\n');
+  for (let i = lineNum - 1; i >= 0; i--) {
+    const t = lines[i].trim();
+    if (/^## /.test(t)) return t.replace(/^## /, '');
+    if (/^# /.test(t)) return t.replace(/^# /, '');
+    if (/^### /.test(t)) return t.replace(/^### /, '');
+  }
+  return '';
+}
+
+function ensureTimestamp(line) {
+  const info = parseComment(line);
+  if (info.ts) return line;
+  info.ts = tsNow();
+  const clean = line.replace(/\s*<!--.*?-->\s*$/g, '').trimEnd();
+  return clean + makeComment(info);
+}
+
 // ── State ──
 const STORAGE_KEY = 'desknote';
 const BASE_TITLE = 'DeskNote';
@@ -238,7 +286,6 @@ const BASE_TITLE = 'DeskNote';
 let noteText = '';
 let isEditing = false;
 
-// Pomodoro state
 const MODES = { focus: 25, short: 5, long: 15 };
 const MODE_NAMES = { focus: '专注', short: '短休息', long: '长休息' };
 const MODE_ACCENTS = { focus: '#6b7b8d', short: '#7d8b7d', long: '#8b7d6b' };
@@ -249,8 +296,8 @@ let pomoRemaining = pomoTotal;
 let pomoEndAt = null;
 let pomoTimer = null;
 let pomoRunning = false;
-let pomoCount = 0;         // lifetime count
-let pomoToday = 0;         // today's count
+let pomoCount = 0;
+let pomoToday = 0;
 const todayStr = () => new Date().toDateString();
 
 // ── DOM ──
@@ -259,6 +306,7 @@ const view = document.getElementById('view');
 const btnPomo = document.getElementById('btnPomo');
 const btnReset = document.getElementById('btnReset');
 const btnTheme = document.getElementById('btnTheme');
+const btnExport = document.getElementById('btnExport');
 const pomoTimeEl = document.getElementById('pomoTime');
 const pomoInfoEl = document.getElementById('pomoInfo');
 const pomoCountEl = document.getElementById('pomoCount');
@@ -272,7 +320,7 @@ function getDailyProgress() {
   for (const line of lines) {
     const t = line.trim();
     if (t === '## 每日打卡') { inSection = true; continue; }
-    if (inSection && /^#{1,3} /.test(t) && !t.startsWith('### ')) { break; }
+    if (inSection && /^#{1,3} /.test(t)) { break; }
     if (inSection && /^- \[[ x]\]/i.test(t)) {
       total++;
       if (/^- \[x\]/i.test(t)) done++;
@@ -283,18 +331,94 @@ function getDailyProgress() {
 
 function resetDailySection() {
   const lines = noteText.split('\n');
-  let inSection = false;
-  let changed = false;
+  const todayDate = tsDate();
+
+  // 1. Remove completed daily items from today's completed group, collect their text
+  let inCompleted = false;
+  let inToday = false;
+  const itemsToReset = [];
+
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
-    if (t === '## 每日打卡') { inSection = true; continue; }
-    if (inSection && /^#{1,3} /.test(t) && !t.startsWith('### ')) { break; }
-    if (inSection && /^- \[x\]/i.test(t)) {
-      lines[i] = lines[i].replace(/^- \[x\]/i, '- [ ]');
-      changed = true;
+    if (t === '## 已完成') { inCompleted = true; inToday = false; continue; }
+    if (inCompleted && /^## /.test(t)) { break; }
+    if (inCompleted && t === '### ' + todayDate) { inToday = true; continue; }
+    if (inCompleted && /^### /.test(t) && t !== '### ' + todayDate) { inToday = false; continue; }
+    if (inToday && /^- \[x\] .*from:每日打卡/i.test(t)) {
+      const info = parseComment(t);
+      const text = t.replace(/^- \[x\] /, '').replace(/\s*<!--.*?-->\s*$/, '').trim();
+      itemsToReset.push(text);
+      lines[i] = null; // mark for removal
     }
   }
-  if (changed) noteText = lines.join('\n');
+
+  // 2. Add unchecked versions to daily section
+  if (itemsToReset.length > 0) {
+    let inDaily = false;
+    let insertAt = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i] === null) continue;
+      const t = lines[i].trim();
+      if (t === '## 每日打卡') { inDaily = true; continue; }
+      if (inDaily && /^#{1,3} /.test(t)) { insertAt = i; break; }
+      if (inDaily && /^- \[/.test(t)) { insertAt = i + 1; }
+    }
+    if (inDaily && insertAt === -1) {
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i] === null) continue;
+        const t = lines[i].trim();
+        if (t === '## 每日打卡') { insertAt = i + 1; break; }
+      }
+    }
+    if (insertAt === -1) insertAt = lines.length;
+
+    const newItems = itemsToReset.map(text =>
+      '- [ ] ' + text + makeComment({ ts: tsNow(), from: '每日打卡' })
+    );
+    lines.splice(insertAt, 0, ...newItems);
+  }
+
+  // 3. Remove null lines (completed daily items)
+  const result = lines.filter(l => l !== null);
+
+  // 4. Clean up empty date subheadings in completed
+  const cleaned = [];
+  for (let i = 0; i < result.length; i++) {
+    const t = result[i].trim();
+    // Check if this is a date heading followed by nothing or another heading
+    if (t.startsWith('### 20') && t.match(/^### \d{4}-\d{2}-\d{2}$/)) {
+      let j = i + 1;
+      while (j < result.length && result[j].trim() === '') j++;
+      if (j >= result.length || /^### /.test(result[j].trim()) || result[j].trim() === '## 已完成') {
+        // Empty date group, skip heading and following blanks
+        i = j - 1;
+        continue;
+      }
+    }
+    cleaned.push(result[i]);
+  }
+
+  // 5. If completed section is empty (only heading), remove it too
+  let completedIdx = -1;
+  for (let i = 0; i < cleaned.length; i++) {
+    if (cleaned[i].trim() === '## 已完成') { completedIdx = i; break; }
+  }
+  if (completedIdx >= 0) {
+    let hasContent = false;
+    for (let i = completedIdx + 1; i < cleaned.length; i++) {
+      const t = cleaned[i].trim();
+      if (t && !t.startsWith('## ') && !t.startsWith('# ')) { hasContent = true; break; }
+    }
+    if (!hasContent) {
+      // Remove the completed heading and trailing blanks
+      cleaned.splice(completedIdx);
+      // Remove trailing blank lines
+      while (cleaned.length > 0 && cleaned[cleaned.length - 1].trim() === '') cleaned.pop();
+    }
+  }
+
+  const changed = JSON.stringify(lines) !== JSON.stringify(cleaned);
+  if (changed) noteText = cleaned.join('\n');
   return changed;
 }
 
@@ -306,6 +430,145 @@ function updateDailyDisplay() {
   } else {
     dailyProgressEl.style.display = 'none';
   }
+}
+
+// ── Completed section management ──
+function ensureCompletedSection(lines) {
+  let completedIdx = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].trim() === '## 已完成') { completedIdx = i; break; }
+  }
+  if (completedIdx === -1) {
+    // Add at end
+    if (lines.length > 0 && lines[lines.length - 1].trim() !== '') lines.push('');
+    lines.push('## 已完成');
+    lines.push('');
+    completedIdx = lines.length - 2;
+  }
+  return completedIdx;
+}
+
+function findOrCreateTodayHeading(lines) {
+  const completedIdx = ensureCompletedSection(lines);
+  const todayDate = tsDate();
+  const heading = '### ' + todayDate;
+
+  // Find today's heading within completed section
+  for (let i = completedIdx + 1; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === heading) return i;
+    if (/^## /.test(t) || /^# /.test(t)) break; // next major section
+    if (/^### \d{4}-\d{2}-\d{2}$/.test(t)) continue;
+  }
+
+  // Not found, insert after completed heading (before any other date subheadings)
+  let insertIdx = completedIdx + 1;
+  // Skip blank lines
+  while (insertIdx < lines.length && lines[insertIdx].trim() === '') insertIdx++;
+
+  // If the next thing is another date heading, insert before it (newest first)
+  lines.splice(insertIdx, 0, '', heading, '');
+  return insertIdx + 1;
+}
+
+function moveTodoToCompleted(lineNum) {
+  let lines = noteText.split('\n');
+  let line = lines[lineNum];
+
+  // Ensure timestamp and from tag
+  let info = parseComment(line);
+  if (!info.ts) info.ts = tsNow();
+  if (!info.from) info.from = sectionName(lineNum) || '待办';
+  line = line.replace(/^- \[ \] /, '- [x] ').replace(/\s*<!--.*?-->\s*$/, '').trimEnd();
+  line += makeComment(info);
+  lines[lineNum] = null;
+
+  const headingIdx = findOrCreateTodayHeading(lines);
+  // Insert after today's heading, before next date heading
+  let insertAt = headingIdx + 1;
+  while (insertAt < lines.length && lines[insertAt] !== null && lines[insertAt].trim() === '') insertAt++;
+  lines.splice(insertAt, 0, line);
+
+  noteText = lines.filter(l => l !== null).join('\n');
+}
+
+function moveTodoFromCompleted(lineNum) {
+  let lines = noteText.split('\n');
+  const line = lines[lineNum];
+  const info = parseComment(line);
+  const originSection = info.from || '待办';
+  const text = line.replace(/^- \[x\] /, '- [ ] ').replace(/\s*<!--.*?-->\s*$/, '').trimEnd();
+
+  // Remove from completed
+  lines[lineNum] = null;
+
+  // Find origin section and insert unchecked version
+  let targetIdx = -1;
+  const headingPattern = originSection.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const headingRegex = new RegExp('^#{1,3} ' + headingPattern + '$');
+
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] === null) continue;
+    const t = lines[i].trim();
+    if (headingRegex.test(t)) {
+      targetIdx = i;
+      break;
+    }
+  }
+
+  if (targetIdx === -1) {
+    // Section not found, insert at top
+    targetIdx = -1;
+  }
+
+  // Insert after the heading, before next heading or hr
+  let insertAt = targetIdx + 1;
+  while (insertAt < lines.length && lines[insertAt] !== null &&
+         !/^#{1,3} /.test(lines[insertAt].trim()) && lines[insertAt].trim() !== '---') insertAt++;
+
+  lines.splice(insertAt, 0, '- [ ] ' + text + makeComment({ ts: info.ts || tsNow(), from: originSection }));
+
+  // Clean up empty date subheadings in completed section
+  const result = [];
+  let inCompleted = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] === null) continue;
+    const t = lines[i].trim();
+    if (t === '## 已完成') { inCompleted = true; result.push(lines[i]); continue; }
+    if (inCompleted && /^## /.test(t)) { inCompleted = false; result.push(lines[i]); continue; }
+
+    if (inCompleted && /^### \d{4}-\d{2}-\d{2}$/.test(t)) {
+      // Check if next non-blank is another heading or end
+      let j = i + 1;
+      while (j < lines.length && (lines[j] === null || lines[j].trim() === '')) j++;
+      const next = j < lines.length ? (lines[j] === null ? '' : lines[j].trim()) : '';
+      if (!next || /^### /.test(next) || next === '## 已完成' || /^## /.test(next)) {
+        // Empty group, skip heading
+        i = j - 1;
+        continue;
+      }
+    }
+    result.push(lines[i]);
+  }
+
+  // Clean up empty completed section
+  let cIdx = -1;
+  for (let i = 0; i < result.length; i++) {
+    if (result[i].trim() === '## 已完成') { cIdx = i; break; }
+  }
+  if (cIdx >= 0) {
+    let hasContent = false;
+    for (let i = cIdx + 1; i < result.length; i++) {
+      const t = result[i].trim();
+      if (t && t !== '' && !t.startsWith('#')) { hasContent = true; break; }
+    }
+    if (!hasContent) {
+      result.splice(cIdx);
+      while (result.length > 0 && result[result.length - 1].trim() === '') result.pop();
+    }
+  }
+
+  noteText = result.join('\n');
 }
 
 // ── Persistence ──
@@ -320,11 +583,24 @@ function loadState() {
 
     let needsSave = false;
 
-    // Migrate old content: prepend daily section if missing
     if (noteText && !noteText.includes('## 每日打卡')) {
       noteText = '## 每日打卡\n\n- [ ] 喝8杯水\n- [ ] 运动30分钟\n- [ ] 读书20页\n\n---\n\n' + noteText;
       needsSave = true;
     }
+
+    // Migrate old todos without timestamps
+    const lines = noteText.split('\n');
+    let migrated = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^- \[[ x]\] /i.test(lines[i].trim()) && !/<!--/.test(lines[i])) {
+        const info = { ts: tsNow() };
+        const secName = sectionName(i);
+        if (secName) info.from = secName;
+        lines[i] = lines[i].trimEnd() + makeComment(info);
+        migrated = true;
+      }
+    }
+    if (migrated) { noteText = lines.join('\n'); needsSave = true; }
 
     if (s.pomoTodayDate === todayStr()) pomoToday = s.pomoToday || 0;
     else pomoToday = 0;
@@ -337,7 +613,6 @@ function loadState() {
     }
     if (s.theme === 'dark') document.body.classList.add('dark');
 
-    // Daily reset: if stored date differs from today, reset checkboxes
     if (s.lastDailyReset !== todayStr() && noteText) {
       resetDailySection();
       needsSave = true;
@@ -357,6 +632,34 @@ function saveState() {
   } catch (_) {}
 }
 
+// ── Export ──
+function exportCompletedMD() {
+  const lines = noteText.split('\n');
+  let inCompleted = false;
+  let out = [];
+  for (const line of lines) {
+    if (line.trim() === '## 已完成') { inCompleted = true; continue; }
+    if (inCompleted && /^## /.test(line.trim())) break;
+    if (inCompleted) out.push(line);
+  }
+
+  const text = '# 已完成事项\n\n' + out.join('\n').trim();
+  if (!out.length || !out.join('').trim()) {
+    alert('暂无已完成事项');
+    return;
+  }
+
+  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '已完成_' + tsDate() + '.md';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+btnExport.addEventListener('click', exportCompletedMD);
+
 // ── Markdown rendering ──
 function esc(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -375,13 +678,26 @@ function renderMarkdown(text) {
   }
   const lines = text.split('\n');
   let html = '';
+  let inCompleted = false;
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const trimmed = raw.trim();
 
-    // Empty line
     if (!trimmed) { html += '<br>'; continue; }
+
+    // Completed section heading
+    if (trimmed === '## 已完成') {
+      inCompleted = true;
+      html += '<h2 class="done-section-heading">已完成</h2>';
+      continue;
+    }
+
+    // Date subheading in completed
+    if (inCompleted && (m = trimmed.match(/^### (\d{4}-\d{2}-\d{2})$/))) {
+      html += '<h3 class="done-section-heading">' + esc(m[1]) + '</h3>';
+      continue;
+    }
 
     // Headings
     let m;
@@ -391,33 +707,39 @@ function renderMarkdown(text) {
     }
     if ((m = trimmed.match(/^## (.+)/))) {
       html += '<h2>' + processInline(esc(m[1])) + '</h2>';
+      inCompleted = false;
       continue;
     }
     if ((m = trimmed.match(/^# (.+)/))) {
       html += '<h1>' + processInline(esc(m[1])) + '</h1>';
+      inCompleted = false;
       continue;
     }
 
-    // Horizontal rule
-    if (/^\-{3,}\s*$/.test(trimmed)) { html += '<hr>'; continue; }
+    if (/^\-{3,}\s*$/.test(trimmed)) { html += '<hr>'; inCompleted = false; continue; }
 
-    // Todo items
-    if ((m = trimmed.match(/^\- \[ \] (.+)/))) {
+    // Todo items with timestamps
+    if ((m = trimmed.match(/^- \[ \] (.+)/))) {
+      const info = parseComment(m[1]);
+      const text = m[1].replace(/\s*<!--.*?-->\s*$/, '').trim();
+      const ts = info.ts ? ' <span class="todo-ts">' + esc(fmtTS(info.ts)) + '</span>' : '';
       html += '<div class="todo-line" data-line="' + i + '">' +
         '<span class="todo-box" data-line="' + i + '">✓</span>' +
-        '<span class="todo-text">' + processInline(esc(m[1])) + '</span>' +
+        '<span class="todo-text">' + processInline(esc(text)) + ts + '</span>' +
         '</div>';
       continue;
     }
-    if ((m = trimmed.match(/^\- \[x\] (.+)/i))) {
+    if ((m = trimmed.match(/^- \[x\] (.+)/i))) {
+      const info = parseComment(m[1]);
+      const text = m[1].replace(/\s*<!--.*?-->\s*$/, '').trim();
+      const ts = info.ts ? ' <span class="todo-ts">' + esc(fmtTS(info.ts)) + '</span>' : '';
       html += '<div class="todo-line" data-line="' + i + '">' +
         '<span class="todo-box done" data-line="' + i + '">✓</span>' +
-        '<span class="todo-text done">' + processInline(esc(m[1])) + '</span>' +
+        '<span class="todo-text done">' + processInline(esc(text)) + ts + '</span>' +
         '</div>';
       continue;
     }
 
-    // Regular text
     html += processInline(esc(trimmed)) + '<br>';
   }
 
@@ -440,7 +762,6 @@ function showEditor() {
   editor.style.display = 'block';
   view.style.display = 'none';
   editor.focus();
-  // Move cursor to end
   const len = editor.value.length;
   editor.setSelectionRange(len, len);
 }
@@ -465,16 +786,14 @@ view.addEventListener('click', function(e) {
     const lines = noteText.split('\n');
     const isDone = lines[lineNum].match(/^- \[x\]/i);
     if (isDone) {
-      lines[lineNum] = lines[lineNum].replace(/^- \[x\]/i, '- [ ]');
+      moveTodoFromCompleted(lineNum);
     } else {
-      lines[lineNum] = lines[lineNum].replace(/^- \[ \]/, '- [x]');
+      moveTodoToCompleted(lineNum);
     }
-    noteText = lines.join('\n');
     saveState();
     showView();
     return;
   }
-  // Click on non-checkbox area → enter edit mode
   if (!isEditing) enterEdit();
 });
 
@@ -484,12 +803,10 @@ editor.addEventListener('blur', function() {
 });
 
 editor.addEventListener('keydown', function(e) {
-  // Escape to exit editing
   if (e.key === 'Escape') {
     e.preventDefault();
     exitEdit();
   }
-  // Tab to insert spaces
   if (e.key === 'Tab') {
     e.preventDefault();
     const start = editor.selectionStart;
@@ -497,22 +814,24 @@ editor.addEventListener('keydown', function(e) {
     editor.value = editor.value.substring(0, start) + '  ' + editor.value.substring(end);
     editor.selectionStart = editor.selectionEnd = start + 2;
   }
-  // Auto-continue checkbox on Enter
   if (e.key === 'Enter') {
     const cursorPos = editor.selectionStart;
     const textBeforeCursor = editor.value.substring(0, cursorPos);
     const lastLine = textBeforeCursor.split('\n').pop();
     const m = lastLine.match(/^(\s*)- \[[ x]\] (.+)/);
     if (m && m[2].trim()) {
-      // Only auto-continue if the current line has content
-      // Let the default Enter happen, then insert on next tick
       setTimeout(function() {
         const pos = editor.selectionStart;
         const before = editor.value.substring(0, pos);
         const after = editor.value.substring(pos);
         const prevLineMatch = before.split('\n').slice(-2, -1)[0];
         if (prevLineMatch && prevLineMatch.match(/^- \[[ x]\] .+/)) {
-          editor.value = before + '- [ ] ' + after;
+          const secName = sectionName(
+            editor.value.substring(0, pos).split('\n').length - 1
+          );
+          const info = { ts: tsNow() };
+          if (secName) info.from = secName;
+          editor.value = before + '- [ ] ' + after + makeComment(info);
           editor.selectionStart = editor.selectionEnd = pos + 6;
         }
       }, 0);
@@ -520,7 +839,6 @@ editor.addEventListener('keydown', function(e) {
   }
 });
 
-// Auto-save while editing
 let saveTimeout = null;
 editor.addEventListener('input', function() {
   clearTimeout(saveTimeout);
@@ -530,9 +848,8 @@ editor.addEventListener('input', function() {
   }, 600);
 });
 
-// Double-click on view to edit
 view.addEventListener('dblclick', function(e) {
-  if (e.target.closest('.todo-box')) return; // checkbox click, don't edit
+  if (e.target.closest('.todo-box')) return;
   enterEdit();
 });
 
@@ -548,11 +865,7 @@ function updatePomoDisplay() {
   pomoInfoEl.textContent = MODE_NAMES[pomoMode];
   pomoCountEl.textContent = pomoToday;
   updateDailyDisplay();
-
-  // Subtle color hint on the time
   pomoTimeEl.style.color = pomoRunning ? MODE_ACCENTS[pomoMode] : '';
-
-  // Update title with timer when running
   if (pomoRunning) {
     document.title = fmtPomo(pomoRemaining) + ' ' + MODE_NAMES[pomoMode] + ' - DeskNote';
   }
@@ -604,17 +917,12 @@ function tickPomo() {
 function finishPomo() {
   pausePomo();
   document.title = BASE_TITLE;
-
   if (pomoMode === 'focus') {
     pomoCount++;
     pomoToday++;
     saveState();
-
-    if (pomoCount % 4 === 0) {
-      setPomoMode('long');
-    } else {
-      setPomoMode('short');
-    }
+    if (pomoCount % 4 === 0) setPomoMode('long');
+    else setPomoMode('short');
     startPomo();
   } else {
     setPomoMode('focus');
@@ -643,7 +951,7 @@ btnTheme.addEventListener('click', function() {
 
 // ── Keyboard shortcuts ──
 document.addEventListener('keydown', function(e) {
-  if (isEditing) return; // Don't intercept when editing
+  if (isEditing) return;
   if (e.code === 'Space') { e.preventDefault(); togglePomo(); }
   if (e.code === 'KeyR') { e.preventDefault(); resetPomo(); }
 });
@@ -651,7 +959,7 @@ document.addEventListener('keydown', function(e) {
 // ── Init ──
 loadState();
 if (!noteText) {
-  noteText = '## 每日打卡\n\n- [ ] 喝8杯水\n- [ ] 运动30分钟\n- [ ] 读书20页\n\n---\n\n# 今日待办\n\n- [ ] 输入待办事项\n\n---\n\n### 备注\n这里写备注';
+  noteText = '## 每日打卡\n\n- [ ] 喝8杯水 <!--ts:' + tsNow() + ' from:每日打卡-->\n- [ ] 运动30分钟 <!--ts:' + tsNow() + ' from:每日打卡-->\n- [ ] 读书20页 <!--ts:' + tsNow() + ' from:每日打卡-->\n\n---\n\n# 今日待办\n\n- [ ] 输入待办事项 <!--ts:' + tsNow() + ' from:今日待办-->\n\n---\n\n### 备注\n\n这里写备注';
 }
 showView();
 updatePomoDisplay();
