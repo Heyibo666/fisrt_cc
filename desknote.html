@@ -457,13 +457,37 @@ function exitEdit() {
   showView();
 }
 
-// ── Checkbox click → delete line ──
+// ── Check if a line is inside ## 每日打卡 section ──
+function isInDailySection(lines, idx) {
+  let inSection = false;
+  for (let i = 0; i <= idx; i++) {
+    const t = lines[i].trim();
+    if (t === '## 每日打卡') { inSection = true; continue; }
+    if (inSection && /^#{1,2} /.test(t)) { inSection = false; continue; }
+  }
+  return inSection;
+}
+
+// ── Checkbox click ──
 view.addEventListener('click', function(e) {
   const box = e.target.closest('.todo-box');
   if (box) {
     const lineNum = parseInt(box.dataset.line);
     const lines = noteText.split('\n');
-    lines.splice(lineNum, 1);
+
+    if (isInDailySection(lines, lineNum)) {
+      // 每日打卡区：勾选/取消，第二天自动重置
+      const isDone = lines[lineNum].match(/^- \[x\]/i);
+      if (isDone) {
+        lines[lineNum] = lines[lineNum].replace(/^- \[x\]/i, '- [ ]');
+      } else {
+        lines[lineNum] = lines[lineNum].replace(/^- \[ \]/, '- [x]');
+      }
+    } else {
+      // 其他区域：勾选后直接删除
+      lines.splice(lineNum, 1);
+    }
+
     noteText = lines.join('\n');
     saveState();
     showView();
