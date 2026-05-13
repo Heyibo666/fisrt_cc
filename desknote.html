@@ -215,12 +215,11 @@
 
   <div class="content-wrap">
     <textarea class="editor" id="editor" spellcheck="false"
-      placeholder="## 每日打卡&#10;&#10;- [ ] 喝8杯水&#10;- [ ] 运动30分钟&#10;- [ ] 读书20页&#10;&#10;---&#10;&#10;# 今日待办&#10;&#10;- [ ] 输入待办事项&#10;&#10;---&#10;&#10;### 备注&#10;这里写备注"></textarea>
+      placeholder="# 今日待办&#10;&#10;- [ ] 输入待办事项&#10;&#10;---&#10;&#10;### 备注&#10;这里写备注"></textarea>
     <div class="view" id="view"></div>
   </div>
 
   <div class="pomo-strip">
-    <span class="pomo-count" id="dailyProgress">每日 0/0</span>
     <button class="pomo-btn" id="btnPomo" title="开始 / 暂停 (Space)">开始</button>
     <span class="pomo-time" id="pomoTime">25:00</span>
     <span class="pomo-info" id="pomoInfo">专注</span>
@@ -262,52 +261,6 @@ const btnTheme = document.getElementById('btnTheme');
 const pomoTimeEl = document.getElementById('pomoTime');
 const pomoInfoEl = document.getElementById('pomoInfo');
 const pomoCountEl = document.getElementById('pomoCount');
-const dailyProgressEl = document.getElementById('dailyProgress');
-
-// ── Daily section ──
-function getDailyProgress() {
-  const lines = noteText.split('\n');
-  let inSection = false;
-  let total = 0, done = 0;
-  for (const line of lines) {
-    const t = line.trim();
-    if (t === '## 每日打卡') { inSection = true; continue; }
-    if (inSection && /^#{1,3} /.test(t) && !t.startsWith('### ')) { break; }
-    if (inSection && /^- \[[ x]\]/i.test(t)) {
-      total++;
-      if (/^- \[x\]/i.test(t)) done++;
-    }
-  }
-  return { total, done };
-}
-
-function resetDailySection() {
-  const lines = noteText.split('\n');
-  let inSection = false;
-  let changed = false;
-  for (let i = 0; i < lines.length; i++) {
-    const t = lines[i].trim();
-    if (t === '## 每日打卡') { inSection = true; continue; }
-    if (inSection && /^#{1,3} /.test(t) && !t.startsWith('### ')) { break; }
-    if (inSection && /^- \[x\]/i.test(t)) {
-      lines[i] = lines[i].replace(/^- \[x\]/i, '- [ ]');
-      changed = true;
-    }
-  }
-  if (changed) noteText = lines.join('\n');
-  return changed;
-}
-
-function updateDailyDisplay() {
-  const p = getDailyProgress();
-  if (p.total > 0) {
-    dailyProgressEl.textContent = '每日 ' + p.done + '/' + p.total;
-    dailyProgressEl.style.display = '';
-  } else {
-    dailyProgressEl.style.display = 'none';
-  }
-}
-
 // ── Persistence ──
 function loadState() {
   try {
@@ -317,14 +270,6 @@ function loadState() {
 
     if (typeof s.noteText === 'string') noteText = s.noteText;
     else noteText = '';
-
-    let needsSave = false;
-
-    // Migrate old content: prepend daily section if missing
-    if (noteText && !noteText.includes('## 每日打卡')) {
-      noteText = '## 每日打卡\n\n- [ ] 喝8杯水\n- [ ] 运动30分钟\n- [ ] 读书20页\n\n---\n\n' + noteText;
-      needsSave = true;
-    }
 
     if (s.pomoTodayDate === todayStr()) pomoToday = s.pomoToday || 0;
     else pomoToday = 0;
@@ -336,13 +281,6 @@ function loadState() {
       pomoRemaining = pomoTotal;
     }
     if (s.theme === 'dark') document.body.classList.add('dark');
-
-    // Daily reset: if stored date differs from today, reset checkboxes
-    if (s.lastDailyReset !== todayStr() && noteText) {
-      resetDailySection();
-      needsSave = true;
-    }
-    if (needsSave) saveState();
   } catch (_) {}
 }
 
@@ -351,8 +289,7 @@ function saveState() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       noteText,
       pomoToday, pomoTodayDate: todayStr(), pomoCount, pomoMode,
-      theme: document.body.classList.contains('dark') ? 'dark' : 'light',
-      lastDailyReset: todayStr()
+      theme: document.body.classList.contains('dark') ? 'dark' : 'light'
     }));
   } catch (_) {}
 }
@@ -431,7 +368,6 @@ function showView() {
   view.style.display = 'block';
   editor.style.display = 'none';
   document.title = BASE_TITLE;
-  updateDailyDisplay();
 }
 
 function showEditor() {
@@ -457,37 +393,13 @@ function exitEdit() {
   showView();
 }
 
-// ── Check if a line is inside ## 每日打卡 section ──
-function isInDailySection(lines, idx) {
-  let inSection = false;
-  for (let i = 0; i <= idx; i++) {
-    const t = lines[i].trim();
-    if (t === '## 每日打卡') { inSection = true; continue; }
-    if (inSection && /^#{1,2} /.test(t)) { inSection = false; continue; }
-  }
-  return inSection;
-}
-
 // ── Checkbox click ──
 view.addEventListener('click', function(e) {
   const box = e.target.closest('.todo-box');
   if (box) {
     const lineNum = parseInt(box.dataset.line);
     const lines = noteText.split('\n');
-
-    if (isInDailySection(lines, lineNum)) {
-      // 每日打卡区：勾选/取消，第二天自动重置
-      const isDone = lines[lineNum].match(/^- \[x\]/i);
-      if (isDone) {
-        lines[lineNum] = lines[lineNum].replace(/^- \[x\]/i, '- [ ]');
-      } else {
-        lines[lineNum] = lines[lineNum].replace(/^- \[ \]/, '- [x]');
-      }
-    } else {
-      // 其他区域：勾选后直接删除
-      lines.splice(lineNum, 1);
-    }
-
+    lines.splice(lineNum, 1);
     noteText = lines.join('\n');
     saveState();
     showView();
@@ -566,7 +478,6 @@ function updatePomoDisplay() {
   pomoTimeEl.textContent = fmtPomo(pomoRemaining);
   pomoInfoEl.textContent = MODE_NAMES[pomoMode];
   pomoCountEl.textContent = pomoToday;
-  updateDailyDisplay();
 
   // Subtle color hint on the time
   pomoTimeEl.style.color = pomoRunning ? MODE_ACCENTS[pomoMode] : '';
@@ -670,7 +581,7 @@ document.addEventListener('keydown', function(e) {
 // ── Init ──
 loadState();
 if (!noteText) {
-  noteText = '## 每日打卡\n\n- [ ] 喝8杯水\n- [ ] 运动30分钟\n- [ ] 读书20页\n\n---\n\n# 今日待办\n\n- [ ] 输入待办事项\n\n---\n\n### 备注\n这里写备注';
+  noteText = '# 今日待办\n\n- [ ] 输入待办事项\n\n---\n\n### 备注\n这里写备注';
 }
 showView();
 updatePomoDisplay();
